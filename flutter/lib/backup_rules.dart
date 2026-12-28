@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:watcher/watcher.dart';
-import 'package:system_tray/system_tray.dart';
+import 'package:tray_manager/tray_manager.dart';
 
 @pragma('vm:entry-point')
 void teleVaultBackgroundCallbackDispatcher() {
@@ -161,18 +161,28 @@ class _BackupRulesPageState extends State<BackupRulesPage> {
   Future<void> initWindowsTray() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
     try {
-      final tray = SystemTray();
-      await tray.initSystemTray(title: 'TeleVault', iconPath: '');
-      final menu = Menu();
-      await menu.buildFrom([
-        MenuItemLabel(label: 'TeleVault backup running', enabled: false),
-        MenuItemLabel(label: rules['paused'] == true ? 'Resume' : 'Pause', onClicked: (item) async {
-          setState(() => rules['paused'] = rules['paused'] != true);
-          await save();
-        }),
-        MenuItemLabel(label: 'Exit', onClicked: (item) => exit(0)),
-      ]);
-      await tray.setContextMenu(menu);
+      await trayManager.setIcon('assets/tray_icon.ico');
+      await trayManager.setToolTip('TeleVault');
+      await trayManager.setContextMenu(Menu(items: [
+        MenuItem(
+          key: 'televault_status',
+          label: 'TeleVault backup running',
+          disabled: true,
+        ),
+        MenuItem(
+          key: 'pause_resume',
+          label: rules['paused'] == true ? 'Resume' : 'Pause',
+          onClick: (item) async {
+            setState(() => rules['paused'] = rules['paused'] != true);
+            await save();
+          },
+        ),
+        MenuItem(
+          key: 'exit',
+          label: 'Exit',
+          onClick: (_) => exit(0),
+        ),
+      ]));
     } catch (_) {
       if (mounted) setState(() => rules['trayStatus'] = 'System tray unavailable');
     }
