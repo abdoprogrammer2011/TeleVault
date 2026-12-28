@@ -5,7 +5,7 @@ class WebCryptoWorkerClient {
   final web.Worker worker;
 
   WebCryptoWorkerClient()
-      : worker = web.Worker('televault_crypto_worker.js');
+      : worker = web.Worker('televault_crypto_worker.js'.toJS);
 
   void encrypt({
     required String requestId,
