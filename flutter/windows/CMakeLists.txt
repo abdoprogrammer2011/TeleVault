@@ -11,6 +11,14 @@ set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
 add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory(runner)
 
+foreach(PLUGIN IN LISTS FLUTTER_PLUGIN_NAMES)
+  add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/ephemeral/.plugin_symlinks/${PLUGIN}/windows"
+    plugins/${PLUGIN}
+  )
+  target_link_libraries(${BINARY_NAME} PRIVATE ${PLUGIN}_plugin)
+endforeach()
+
 if(PLUGIN_BUNDLED_LIBRARIES)
   set(BUILD_BUNDLE_DIR "$<TARGET_FILE_DIR:${BINARY_NAME}>")
   set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data")
