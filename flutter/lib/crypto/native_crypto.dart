@@ -75,7 +75,9 @@ Future<ChunkEnvelope> encryptChunk({
   header.add(fileId);
   header.add(versionId);
   header.add(chunkId);
-  for (var i = 7; i >= 0; i--) header.addByte((chunkIndex >> (i * 8)) & 0xff);
+  for (var i = 7; i >= 0; i--) {
+    header.addByte((chunkIndex >> (i * 8)) & 0xff);
+  }
   header.addByte(isLast ? 1 : 0);
   header.add(nonce);
   final ciphertextAndTag = Uint8List.fromList([...box.cipherText, ...box.mac.bytes]);
