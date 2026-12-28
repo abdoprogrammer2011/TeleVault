@@ -1,0 +1,23 @@
+services:
+  mock-telegram:
+    image: node:22-alpine
+    working_dir: /app
+    volumes:
+      - ./test/mock-telegram-server.js:/app/server.js:ro
+    command: ["node", "/app/server.js"]
+    expose:
+      - "8080"
+
+  backend:
+    environment:
+      TELEGRAM_LOCAL_API: "true"
+      TELEGRAM_LOCAL_API_URL: "http://mock-telegram:8080"
+    volumes:
+      - ./test:/app/test-runner:ro
+    depends_on:
+      mock-telegram:
+        condition: service_started
+
+  postgres:
+    ports:
+      - "5432:5432"

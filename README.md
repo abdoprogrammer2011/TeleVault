@@ -1,0 +1,192 @@
+# TeleVault
+
+Deployment guides:
+
+- [Vercel Flutter Web deployment](vercel.md)
+- [GitHub repository and release/CI guide](github.md)
+
+TeleVault is a zero-knowledge Flutter backup client and Fastify/PostgreSQL backend. Phase 1 implements authentication, TOTP, Telegram linking, opaque file metadata, resumable chunk APIs, and Telegram streaming.
+
+## Phase 2
+
+Phase 2 adds encrypted virtual folder metadata, local-only decrypted metadata search, per-user HMAC deduplication tags, file version listing/selection, and 30-day trash.
+
+- Folder names and metadata are encrypted client-side; the backend receives ciphertext only.
+- Search is performed locally in Flutter over decrypted in-memory metadata.
+- Deduplication uses an HKDF-derived MK subkey and HMAC-SHA256(SHA-256(plaintext)); tags are unique only within a user.
+- A selected file version is recorded by `current_version_id`; ciphertext and older versions remain intact.
+- Trash is 30 days. Due purge deletes PostgreSQL records/keys but is not guaranteed to delete Telegram ciphertext.
+- Telegram bots cannot delete messages older than 48 hours. The UI and docs call this out; orphaned ciphertext may remain.
+
+## Security boundary
+
+The backend never sees the Encryption Password, MK, File Key, plaintext filename, MIME type, or plaintext content. The Web client necessarily trusts the HTTPS origin/server to deliver unmodified JavaScript; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Start
+
+1. Copy `.env.example` to `.env` and set all secrets.
+2. Run `docker compose up --build`.
+3. Run migrations automatically from the backend image startup.
+4. Register a Telegram bot, set a webhook secret, and configure the webhook URL to `https://HOST/api/v1/telegram/webhook`.
+
+Cloud mode is selected with `TELEGRAM_LOCAL_API=false`. Local Bot API mode:
+
+```bash
+docker compose --profile local-api up --build
+```
+
+Set `TELEGRAM_LOCAL_API=true`, `TELEGRAM_LOCAL_API_URL=http://telegram-bot-api:8081`, and supply Telegram `TELEGRAM_API_ID`/`TELEGRAM_API_HASH`. Local mode is optional and must be deployed with the real Telegram Bot API image/credentials; Telegram API limits can differ.
+
+## Telegram deletion caveat
+
+Telegram bot deletion limitations can prevent bots from deleting messages older than 48 hours. Phase 1 documents the limitation. A future purge removes PostgreSQL records/keys and is not guaranteed to remove Telegram ciphertext.
+
+## Flutter
+
+```bash
+cd flutter
+flutter pub get
+flutter run -d chrome
+flutter run -d windows
+flutter run -d android
+```
+
+Web uses `flutter/web/televault_crypto_worker.js` and WebCrypto. Dart Web code must not implement encryption in an isolate instead of the worker.
+
+## Verification
+
+Backend:
+
+```bash
+cd backend
+npm ci
+npm run build
+npm test
+```
+
+Database migration:
+
+```bash
+cd backend
+npm run migrate
+```
+
+## Phase 1 upload -> restore -> SHA-256 plan
+
+The test fixture is a known binary > 2× 19 MiB with random bytes and a separately generated 1 KiB fixture. It is run by a trusted test harness:
+
+1. Generate 256-bit File Key and random file/version/chunk IDs.
+2. Split plaintext according to stored per-version chunk size.
+3. Encrypt each chunk with AES-256-GCM and exact canonical AAD.
+4. Upload ciphertext envelope, required headers, and Idempotency-Key.
+5. Retry an identical chunk request and assert 200 plus same Telegram IDs.
+6. Retry with changed ciphertext hash and assert 409 `chunk_conflict`.
+7. Call `/resume`, remove/kill a client mid-flight after confirmed chunk N, restart and assert next index N+1.
+8. Download/assemble ciphertext, verify headers/chunk count/last flag/AAD/GCM/SHA-256.
+9. Restore plaintext and compute SHA-256; compare to the test-only source hash.
+
+### Platform matrix
+
+- **Web:** Playwright/Chrome runs the worker, `Blob.slice()` bounded ranges, a local test backend/real Telegram test chat, and Download/FSA restore. Assert source and restored SHA-256.
+- **Android:** Flutter integration_test runs an emulator/device URI/file stream, native AES-GCM implementation, and real test backend/chat. Assert source and restored SHA-256.
+- **Windows:** Flutter integration_test runs desktop file handle streaming and native AES-GCM implementation, with real test backend/chat. Assert source and restored SHA-256.
+
+CI must use Telegram test credentials and not production. Tests cover worker/native interoperability vectors and 19 MiB boundary headers/tag overhead. Unsupported Web download browsers must use the documented size limitation; no false success.
+
+## Phase 1 integration check
+
+On a machine with Docker Compose:
+
+```powershell
+npm run test:phase1
+```
+
+The script starts PostgreSQL, the Fastify backend, and a local mocked Telegram Bot API. The runner creates an account and Telegram link in PostgreSQL, uploads two AES-GCM chunks through the real backend routes, downloads/restores them, and compares SHA-256.
+
+This machine currently cannot execute it because Docker/Flutter SDKs are unavailable.
+
+Current SDK/manual pending checks:
+- Docker Compose integration stack and PostgreSQL-backed runner.
+- Flutter Web build and Worker-to-Dart interop.
+- Android emulator/device build and integration test.
+- Windows desktop build and integration test.
+- Real Telegram test bot/chat upload/download (the repository integration adapter is local/mocked).
+
+The Windows/Android project directories are retained for Flutter tooling, but a complete target build must be generated/validated with a present Flutter SDK (for example `flutter create --platforms=android,windows .`). This environment cannot verify those builds.
+
+## Static and local verification
+
+Available without Docker daemon or Flutter SDK:
+
+```text
+cd backend
+npm run build
+npm test
+npm run check:migrations
+cd ..
+docker compose config
+node --check test/check-migrations.js
+node --check test/mock-telegram-server.js
+node --check test/phase1-integration-runner.js
+```
+
+These commands do not start PostgreSQL, Telegram, Android, or Windows runtime checks.
+
+## Phase 1/2 runtime check status
+
+Executed in this environment:
+- Backend TypeScript build.
+- Backend Vitest suite.
+
+Not executed or claimed:
+- PostgreSQL migrations (Docker/PostgreSQL unavailable).
+- Phase 2 endpoint integration tests (Docker/PostgreSQL unavailable).
+- Flutter pub get/analyze/build for Web, Android, or Windows (Flutter SDK unavailable).
+- Real platform crypto interoperability and platform upload/download checks.
+- Real Telegram Bot API checks.
+
+## Phase 3
+
+Phase 3 adds platform automatic backup controls:
+
+- Android: WorkManager periodic scheduling is implemented in Flutter. Network and charging constraints are configurable. Flutter Web remains manual-only.
+- Windows: watched-folder events are handled through `watcher`; a system-tray control is wired to pause/resume/exit where the `system_tray` plugin is available.
+- Backup rules are stored in SharedPreferences as JSON. They contain enabled/paused state, watched paths, and constraints only.
+- Encryption passwords, raw Master Keys, and recovered keys are never stored in backup-rule preferences. Automatic execution must run only after a foreground/platform-keystore session is established; workers do not receive plaintext passwords or raw MK values.
+- Android and Windows automatic backup workers must still use the existing chunking, AES-GCM/AAD, resume, and Telegram adapters. This repository's Phase 3 UI is a control surface; native WorkManager/worker and Windows watcher/tray builds require SDK/toolchain validation.
+
+Phase 3 is not a claim of verified platform builds. Remaining runtime checks:
+- Flutter SDK `pub get/analyze/build` for Web, Android, and Windows.
+- Android WorkManager constraints/device tests.
+- Windows watcher/tray/notification tests.
+- PostgreSQL migrations and backend integration.
+- Real Telegram and platform crypto upload/resume checks.
+
+## Phase 4
+
+Phase 4 adds expiring/revocable shares, client-side chunked previews, an aggregate storage/status dashboard, and Telegram `/status` `/last`.
+
+- Share keys are version File Keys only. The key is appended by the client to `#key=...`; backend API/logging must never receive it.
+- Public share endpoints enforce ownership/version and expiry/revocation server-side.
+- Preview support: images bounded in memory; PDFs via PDFX/native; videos native temp-file playback; unsupported Web/large previews show an actionable fallback. Preview budget is 50 MiB.
+- Dashboard exposes counts/dates/queue state only.
+- Telegram `/status` and `/last` expose counts/timestamps only.
+
+Deployment:
+1. Set `PUBLIC_APP_URL` to the public HTTPS app origin.
+2. Configure Telegram webhook to `/api/v1/telegram/webhook` and exact secret header.
+3. Run migrations including `003_phase4.sql`.
+4. Ensure reverse proxy does not log URL fragments (fragments are not sent to server, so normally absent).
+5. Verify share revocation/expiry and bot command responses with a real Telegram test account.
+
+Remaining checks: Docker/PostgreSQL, Flutter SDK, real Telegram, and platform preview/toolchain builds are not claimed executed.
+
+## Production deployment
+
+- Terminate TLS at a trusted reverse proxy; set secure, HttpOnly cookies and CSP.
+- Supply strong unique secrets and rotate Telegram/JWT/TOTP keys.
+- Run PostgreSQL with encrypted persistent storage/backups.
+- Use a non-public backend network and Telegram Local API profile only when needed.
+- Configure Telegram webhook and bot token only in backend environment.
+- Pin container digests and apply dependency vulnerability scans.
+- Preserve Telegram 48-hour deletion caveat in support/UI.

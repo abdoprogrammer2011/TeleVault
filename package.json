@@ -1,0 +1,10 @@
+{
+  "name": "televault",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify": "npm --prefix backend run test",
+    "check:migrations": "npm --prefix backend run check:migrations",
+    "test:phase1": "powershell -ExecutionPolicy Bypass -File ./test/phase1-integration.ps1"
+  }
+}

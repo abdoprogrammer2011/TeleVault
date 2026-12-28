@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+**/android/local.properties
+node_modules/
+dist/
+build/
+.dart_tool/
+.flutter-plugins*
+.packages
+*.iml
+*.apk
+*.aab
+*.zip
