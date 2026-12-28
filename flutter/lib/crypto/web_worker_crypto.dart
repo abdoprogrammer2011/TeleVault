@@ -1,18 +1,11 @@
-// ignore: avoid_web_libraries_in_flutter
 import 'dart:js_interop';
-
-@JS('Worker')
-extension type Worker(JSObject _) implements JSObject {
-  external factory Worker(String url);
-  external void postMessage(JSAny message, JSArray<JSObject> transfer);
-  external set onmessage(JSFunction callback);
-}
+import 'package:web/web.dart' as web;
 
 class WebCryptoWorkerClient {
-  final Worker worker;
+  final web.Worker worker;
 
   WebCryptoWorkerClient()
-      : worker = Worker('televault_crypto_worker.js');
+      : worker = web.Worker('televault_crypto_worker.js');
 
   void encrypt({
     required String requestId,
@@ -35,7 +28,7 @@ class WebCryptoWorkerClient {
       'fileKey': fileKey,
       'plaintext': plaintext,
       'formatVersion': 1.toJS,
-    }.jsify()!;
-    worker.postMessage(message, JSArray<JSObject>());
+    }.jsify();
+    worker.postMessage(message);
   }
 }

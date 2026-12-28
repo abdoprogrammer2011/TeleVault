@@ -1,5 +1,3 @@
-import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -77,7 +75,7 @@ class _Phase4PageState extends State<Phase4Page> {
     try {
       final publicId = publicIdController.text.trim();
       if (publicId.isEmpty) throw ArgumentError('Public share ID required');
-      final share = await widget.api.publicShare(publicId);
+      await widget.api.publicShare(publicId);
       final List<int> bytes = [];
       for (var index = 0; index < 64; index++) {
         final response = await http.get(Uri.parse('${widget.api.baseUrl}/api/v1/shares/public/$publicId/chunks/$index'));

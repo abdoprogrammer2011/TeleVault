@@ -20,7 +20,9 @@ Uint8List maybeCompress({
       : '';
   if (!userEnabled && !compressibleTextExtensions.contains(extension)) return plaintext;
   if (extension.isEmpty && !userEnabled) return plaintext;
-  return Uint8List.fromList(GZipEncoder().encode(plaintext));
+  final encoded = GZipEncoder().encode(plaintext);
+  if (encoded == null) throw StateError('Unable to compress plaintext');
+  return Uint8List.fromList(encoded);
 }
 
 Uint8List decompressIfGzip(Uint8List ciphertext, {required bool compressed}) {

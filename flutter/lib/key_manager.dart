@@ -27,9 +27,9 @@ class TeleVaultKeyManager {
 
   static Future<Uint8List> aesGcmDecrypt(SecretKey key, Uint8List envelope, {Uint8List? aad}) async {
     if (envelope.length < 28) throw ArgumentError('Invalid AES-GCM envelope');
-    final nonce = envelope.subarray(0, 12);
-    final ciphertext = envelope.subarray(12, envelope.length - 16);
-    final mac = envelope.subarray(envelope.length - 16);
+    final nonce = Uint8List.sublistView(envelope, 0, 12);
+    final ciphertext = Uint8List.sublistView(envelope, 12, envelope.length - 16);
+    final mac = Uint8List.sublistView(envelope, envelope.length - 16);
     final box = SecretBox(ciphertext, nonce: nonce, mac: Mac(mac));
     final clear = await AesGcm.with256bits(nonceLength: 12).decrypt(
       box,
