@@ -57,7 +57,7 @@ bool FlutterWindow::OnCreate() {
     SetChildContent(view_window);
     LogFlutterWindow("after_native_view_attach");
     engine->SetNextFrameCallback([this]() { Show(); });
-    engine->ForceRedraw();
+    flutter_controller_->ForceRedraw();
   } catch (const std::exception& error) {
     LogFlutterWindow(error.what());
     OutputDebugStringA(error.what());
