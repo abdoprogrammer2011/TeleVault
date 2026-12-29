@@ -22,13 +22,23 @@ Before deploying the Web client:
    - `PUBLIC_APP_URL`
    - optional Local Bot API variables
 4. Configure the public Telegram webhook to `https://<backend-host>/api/v1/telegram/webhook`.
-5. Set `CORS_ORIGIN` to the final Vercel origin, not `*`.
+5. In Wasmer, set `CORS_ORIGIN=https://televault-app.vercel.app` (the exact browser origin, without a trailing slash or path). Also set `PUBLIC_APP_URL=https://televault-app.vercel.app` so generated share links use the deployed frontend.
 
 Never put `TELEGRAM_BOT_TOKEN`, webhook secrets, JWT secrets, or TOTP keys in Vercel `NEXT_PUBLIC_*` variables or Flutter `--dart-define`.
 
 ## 2. Build Flutter Web
 
-Option A — build locally/GitHub Actions and deploy `flutter/build/web`:
+The automated production deployment is `.github/workflows/deploy-flutter-web.yml`. On pushes to `main` that change `flutter/**` or the workflow itself (or when manually dispatched), it pins Flutter `3.50.4` on stable, builds `flutter/build/web` with the production API URL, packages that output using Vercel's Build Output API, and deploys it with the Vercel CLI.
+
+The workflow requires these GitHub Actions repository secrets:
+
+- `VERCEL_TOKEN` — a Vercel token allowed to deploy this project.
+- `VERCEL_ORG_ID` — the Vercel team/user ID that owns the project.
+- `VERCEL_PROJECT_ID` — the Vercel project ID for `televault-app`.
+
+Configure `televault-app.vercel.app` as a production domain on that Vercel project. `TELEVAULT_API_URL` is intentionally a public build-time URL, not a secret; the workflow sets it to `https://televault.wasmer.app`.
+
+For a manual/local build:
 
 ```bash
 cd flutter
@@ -38,14 +48,12 @@ flutter build web --release --dart-define=TELEVAULT_API_URL=https://api.example.
 
 The build output is `flutter/build/web/`.
 
-Configure Vercel with:
+The workflow deploys a prebuilt static output. If configuring the Vercel project manually, use:
 
+- Root directory: repository root
 - Framework preset: Other
-- Root directory: repository root or `flutter`
-- Build command: no application build if prebuilt output is committed/uploaded
-- Output directory: `flutter/build/web` (repository-root root), or `build/web` (if root directory is `flutter`)
 
-Do not commit `build/web` unless intentionally publishing generated artifacts.
+The deployment workflow generates `.vercel/output/static` and `.vercel/output/config.json` on the runner; do not commit generated Flutter or Vercel output.
 
 Option B — Vercel build command:
 
@@ -80,21 +88,13 @@ The Flutter app reads `TELEVAULT_API_URL` through `String.fromEnvironment`. Supp
 flutter build web --release --dart-define=TELEVAULT_API_URL=https://api.example.com
 ```
 
-In Vercel, set `TELEVAULT_API_URL` as a build environment variable. This is a public client API origin, not a secret.
+The GitHub workflow supplies `https://televault.wasmer.app` directly at build time. This is a public client API origin, not a secret.
 
 ## 4. SPA routing
 
-Flutter Web routing should be handled by Vercel rewrites. Add a root `vercel.json` if deploying repository-root:
+The deployment workflow's Build Output API config first checks the static filesystem, then falls back to `index.html` for SPA routes. No checked-in `vercel.json` is needed; adding one could interfere with the prebuilt static output.
 
-```json
-{
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
-}
-```
-
-If Vercel root is `flutter/build/web`, configure the rewrite in the project or generate it as part of deployment. Do not rewrite API traffic to Flutter if the backend is hosted on a separate origin; CORS must be configured on the backend.
+Do not rewrite API traffic to Flutter; API requests go directly to Wasmer and rely on the backend CORS allowlist.
 
 ## 5. Telegram webhook and HTTPS
 
