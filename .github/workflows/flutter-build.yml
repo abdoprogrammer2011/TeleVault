@@ -213,7 +213,7 @@ jobs:
             }
             $log = Get-Content $startupLog -Raw
             foreach ($marker in @("after_plugin_registration", "window_created")) {
-              if ($log -notmatch ('(?m)^{0}$' -f [regex]::Escape($marker))) {
+              if ($log -notmatch ('(?m)^{0}\r?$' -f [regex]::Escape($marker))) {
                 throw "Windows startup did not reach '$marker'"
               }
             }
@@ -329,8 +329,8 @@ jobs:
             } else {
               $text = ""
             }
-            $registered = [regex]::IsMatch($text, '(?m)^after_plugin_registration$') -and
-              [regex]::IsMatch($text, '(?m)^window_created$')
+            $registered = [regex]::IsMatch($text, '(?m)^after_plugin_registration\r?$') -and
+              [regex]::IsMatch($text, '(?m)^window_created\r?$')
             $result = if ($stayedAlive -and $registered) { "STARTUP_OK" } else { "STARTUP_FAILED" }
             Write-Diagnostic "$name : $result; exitCode=$exitCode; reachedRegistrationAndWindow=$registered"
           }
