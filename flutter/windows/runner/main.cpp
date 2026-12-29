@@ -1,11 +1,13 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <exception>
 
 #include "flutter_window.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE, _In_ HINSTANCE, _In_ PWSTR, _In_ int) {
+  try {
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
@@ -23,4 +25,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_ HINSTANCE, _In_ PWSTR, _In_ int) {
     ::DispatchMessage(&msg);
   }
   return EXIT_SUCCESS;
+  } catch (const std::exception& error) {
+    OutputDebugStringA(error.what());
+    return EXIT_FAILURE;
+  } catch (...) {
+    OutputDebugStringA("TeleVault: unknown native startup failure");
+    return EXIT_FAILURE;
+  }
 }

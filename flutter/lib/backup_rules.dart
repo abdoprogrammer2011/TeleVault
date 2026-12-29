@@ -160,6 +160,8 @@ class _BackupRulesPageState extends State<BackupRulesPage> {
 
   Future<void> initWindowsTray() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
+    if (!mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 750));
     try {
       await trayManager.setIcon('assets/tray_icon.ico');
       await trayManager.setToolTip('TeleVault');

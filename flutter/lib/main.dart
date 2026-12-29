@@ -12,7 +12,12 @@ import 'backup_rules.dart';
 import 'phase4_page.dart';
 import 'compression.dart';
 
-void main() => runApp(const TeleVaultApp());
+void main() {
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+  };
+  runApp(const TeleVaultApp());
+}
 
 class TeleVaultApp extends StatelessWidget {
   const TeleVaultApp({super.key});
