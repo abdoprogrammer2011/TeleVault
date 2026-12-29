@@ -127,45 +127,85 @@ jobs:
             Get-Content $manifest
           }
 
+      - name: Verify Windows release contents
+        run: |
+          $release = Join-Path $PWD "build\windows\x64\runner\Release"
+          if (-not (Test-Path $release -PathType Container)) {
+            throw "Expected Windows Release folder missing: $release"
+          }
+          $required = @(
+            "televault.exe",
+            "flutter_windows.dll",
+            "data\icudtl.dat",
+            "flutter_secure_storage_windows_plugin.dll",
+            "pdfx_plugin.dll",
+            "pdfium.dll",
+            "tray_manager_plugin.dll"
+          )
+          foreach ($entry in $required) {
+            if (-not (Test-Path (Join-Path $release $entry))) {
+              throw "Required Windows release file missing: $entry"
+            }
+          }
+          if (-not (Test-Path (Join-Path $release "data\flutter_assets") -PathType Container)) {
+            throw "Flutter assets directory missing from Windows release"
+          }
+
+      - name: Smoke test Windows startup
+        run: |
+          $release = Join-Path $PWD "build\windows\x64\runner\Release"
+          $exe = Join-Path $release "televault.exe"
+          $startupLog = Join-Path ([System.IO.Path]::GetTempPath()) "televault-startup.log"
+          $copiedLog = Join-Path $PWD "build\windows\televault-startup.log"
+          Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
+          $process = Start-Process -FilePath $exe -WorkingDirectory $release -PassThru
+          try {
+            if ($process.WaitForExit(15000)) {
+              throw "televault.exe exited during startup with code $($process.ExitCode)"
+            }
+            if (-not (Test-Path $startupLog)) {
+              throw "Startup log was not created by the Windows runner"
+            }
+            $log = Get-Content $startupLog -Raw
+            foreach ($marker in @("after_plugin_registration", "window_created")) {
+              if ($log -notmatch [regex]::Escape($marker)) {
+                throw "Windows startup did not reach '$marker'"
+              }
+            }
+            Write-Host "Windows app completed plugin registration and stayed alive for 15 seconds."
+          } finally {
+            $process.Refresh()
+            if (-not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+              $process.WaitForExit(5000) | Out-Null
+            }
+            if (Test-Path $startupLog) {
+              Copy-Item $startupLog $copiedLog -Force
+            }
+          }
+
       - name: Package Windows release
         run: |
           $release = Join-Path $PWD "build\windows\x64\runner\Release"
-          if (-not (Test-Path $release)) {
-            $release = Join-Path $PWD "build\windows\runner\Release"
-          }
-          if (-not (Test-Path $release)) {
-            $release = Get-ChildItem -Path "build\windows" -Filter "televault.exe" -Recurse |
-              Select-Object -First 1 -ExpandProperty DirectoryName
-          }
-          if (-not $release -or -not (Test-Path $release)) {
-            throw "Windows Release folder not found"
-          }
-          $flutterDll = Get-ChildItem -Path "build\windows" -Filter "flutter_windows.dll" -Recurse |
-            Select-Object -First 1
-          if ($flutterDll -and -not (Test-Path (Join-Path $release "flutter_windows.dll"))) {
-            Copy-Item $flutterDll.FullName -Destination $release -Force
-          }
-          $flutterAssets = Get-ChildItem -Path "build\windows" -Directory -Filter "flutter_assets" -Recurse |
-            Select-Object -First 1
-          if ($flutterAssets -and -not (Test-Path (Join-Path $release "data\flutter_assets"))) {
-            New-Item -ItemType Directory -Force -Path (Join-Path $release "data") | Out-Null
-            Copy-Item $flutterAssets.FullName -Destination (Join-Path $release "data") -Recurse -Force
-          }
-          $required = @("televault.exe", "flutter_windows.dll", "data")
-          foreach ($entry in $required) {
-            if (-not (Test-Path (Join-Path $release $entry))) {
-              throw "Required Windows release entry missing: $entry"
-            }
-          }
-          $pluginDlls = Get-ChildItem -Path $release -Filter "*.dll" -File
-          if ($pluginDlls.Count -eq 0) {
-            throw "No Windows plugin DLLs found in the release folder"
-          }
+          $zip = Join-Path $PWD "televault-windows-release.zip"
           $bundle = Join-Path $PWD "build\windows\televault-windows-bundle"
+          Remove-Item $zip -Force -ErrorAction SilentlyContinue
           Remove-Item $bundle -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Path $bundle | Out-Null
-          Copy-Item -Path (Join-Path $release "*") -Destination $bundle -Recurse -Force
-          Compress-Archive -Path (Join-Path $bundle "*") -DestinationPath "televault-windows-release.zip" -Force
+          Get-ChildItem -LiteralPath $release -Force |
+            Where-Object { $_.Extension -ne ".pdb" } |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $bundle -Recurse -Force }
+          Compress-Archive -Path (Join-Path $bundle "*") -DestinationPath $zip -Force
+
+      - name: Upload Windows diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: televault-windows-diagnostics
+          path: |
+            flutter/build/windows/**/*.pdb
+            flutter/build/windows/televault-startup.log
+          if-no-files-found: warn
 
       - name: Upload Windows release
         uses: actions/upload-artifact@v4
