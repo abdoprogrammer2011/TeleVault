@@ -104,6 +104,12 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
+          $cmakeInstall = Get-ChildItem -Path "build\windows" -Filter cmake_install.cmake -Recurse |
+            Select-Object -First 1 -ExpandProperty FullName
+          if ($cmakeInstall) {
+            Write-Host "CMake install script: $cmakeInstall"
+            Get-Content $cmakeInstall
+          }
           $manifest = Get-ChildItem -Path "build\windows" -Filter install_manifest.txt -Recurse |
             Select-Object -First 1 -ExpandProperty FullName
           if ($manifest) {
