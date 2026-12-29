@@ -1,8 +1,18 @@
 import pg from "pg";
 import { config } from "./config.js";
+import { createDatabaseConnection } from "./database_connection.js";
+
+const databaseConnection = createDatabaseConnection(
+  config.databaseUrl,
+  process.env.DATABASE_SSL_CA,
+  process.env.DATABASE_SSL_ALLOW_INSECURE,
+  process.env.NODE_ENV,
+);
+console.info(`PostgreSQL SSL mode: ${databaseConnection.sslModeLog}`);
 
 export const pool = new pg.Pool({
-  connectionString: config.databaseUrl,
+  connectionString: databaseConnection.connectionString,
+  ssl: databaseConnection.ssl,
   max: Number(process.env.DB_POOL_SIZE ?? 20),
 });
 

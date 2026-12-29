@@ -12,6 +12,8 @@ Before deploying the Web client:
 2. Run the migrations in `backend/migrations/` in filename order.
 3. Set backend-only secrets in the backend host:
    - `DATABASE_URL`
+   - optional `DATABASE_SSL_CA` (Supabase CA PEM or base64-encoded PEM)
+   - `DATABASE_SSL_ALLOW_INSECURE=false` (do not enable in production)
    - `JWT_SECRET`
    - `REFRESH_SECRET`
    - `TOTP_MASTER_KEY`
