@@ -48,5 +48,7 @@ jobs:
         working-directory: flutter
       - run: flutter analyze
         working-directory: flutter
-      - run: flutter build web
+      - run: flutter test
+        working-directory: flutter
+      - run: flutter build web --release --dart-define=TELEVAULT_API_URL=https://televault.wasmer.app
         working-directory: flutter

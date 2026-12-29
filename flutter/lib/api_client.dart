@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/browser_client.dart';
@@ -333,7 +332,8 @@ class ApiClient extends http.BaseClient {
             'x-televault-is-last': isLast.toString(),
           })
           ..bodyBytes = bytes;
-        final response = await send(request);
+        final streamedResponse = await send(request);
+        final response = await http.Response.fromStream(streamedResponse);
         final result = _decode(response);
         if (result['confirmed'] != true) {
           throw ApiException(
