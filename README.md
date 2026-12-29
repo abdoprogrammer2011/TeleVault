@@ -187,6 +187,7 @@ Remaining checks: real Telegram, Flutter SDK, platform preview/toolchain builds,
 - Supply strong unique secrets and rotate Telegram/JWT/TOTP keys.
 - Run PostgreSQL with encrypted persistent storage/backups.
 - For remote PostgreSQL/Supabase, set `DATABASE_SSL_CA` to the CA PEM (or its base64 encoding); `sslmode` is removed from the URL and mapped to explicit TLS settings. With a CA configured, TLS verifies against that CA; otherwise `sslmode=disable` disables TLS and other supported modes require certificate verification. Conflicting TLS settings fail startup. `DATABASE_SSL_ALLOW_INSECURE=true` is permitted only with `NODE_ENV=development` or `test`; never enable it in production.
+- Registration expects `login_email`, a `login_password` of at least 12 characters, UUID v4 `recovery_key_id`, base64 60-byte AES-GCM MK wraps, base64 16-byte salts, and KDF parameter objects. Email is trimmed and lowercased before storage; invalid fields are returned under `error.fields`.
 - Use a non-public backend network and Telegram Local API profile only when needed.
 - Configure Telegram webhook and bot token only in backend environment.
 - Pin container digests and apply dependency vulnerability scans.

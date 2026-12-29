@@ -20,6 +20,7 @@ import {
   verifyTotp,
 } from "./auth.js";
 import { TelegramBotAdapter } from "./telegram.js";
+import { validateRegistrationRequest } from "./registration_validation.js";
 
 if (!config.databaseUrl || !config.jwtSecret || !config.refreshSecret) {
   throw new Error("DATABASE_URL, JWT_SECRET, and REFRESH_SECRET are required");
@@ -99,18 +100,17 @@ app.decorate("authenticate", async (request: any, reply: any) => {
 app.get("/health", async () => ({ ok: true }));
 
 app.post("/api/v1/auth/register", async (request, reply) => {
-  const body = request.body as any;
-  if (typeof body?.login_email !== "string" || body.login_email.length > 254 ||
-      typeof body?.login_password !== "string" || body.login_password.length < 12 ||
-      typeof body?.recovery_key_id !== "string") {
-    return reply.code(400).send({ error: { code: "invalid_request", message: "Valid login email, password, and recovery_key_id required" } });
+  const validation = validateRegistrationRequest(request.body);
+  if (!validation.value) {
+    return reply.code(400).send({
+      error: {
+        code: "invalid_request",
+        message: "Registration request has invalid or missing fields",
+        fields: validation.errors,
+      },
+    });
   }
-  if (!body?.login_email || !body?.login_password || !body?.mk_password_wrap || !body?.mk_recovery_wrap ||
-      !body?.mk_password_wrap_salt || !body?.mk_recovery_wrap_salt ||
-      !body?.mk_password_wrap_kdf_params || !body?.mk_recovery_wrap_kdf_params ||
-      !body?.recovery_key_id) {
-    return reply.code(400).send({ error: { code: "invalid_request", message: "Missing account key envelopes" } });
-  }
+  const body = validation.value;
   const login = await hashPassword(body.login_password);
   const recovery = await pool.query(
     `INSERT INTO users (
@@ -130,10 +130,11 @@ app.post("/api/v1/auth/register", async (request, reply) => {
 
 app.post("/api/v1/auth/login", async (request, reply) => {
   const body = request.body as any;
-  if (typeof body?.login_email !== "string" || typeof body?.login_password !== "string") {
+  if (typeof body?.login_email !== "string" || !body.login_email.trim() ||
+      typeof body?.login_password !== "string") {
     return reply.code(400).send({ error: { code: "invalid_request", message: "login_email and login_password required" } });
   }
-  const result = await pool.query("SELECT * FROM users WHERE login_email=$1", [body?.login_email]);
+  const result = await pool.query("SELECT * FROM users WHERE login_email=$1", [body.login_email.trim().toLowerCase()]);
   if (!result.rowCount) {
     return reply.code(401).send({ error: { code: "invalid_credentials", message: "Invalid credentials" } });
   }
