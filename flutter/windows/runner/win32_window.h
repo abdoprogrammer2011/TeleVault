@@ -5,8 +5,14 @@
 
 class Win32Window {
  public:
-  struct Point { int x; int y; };
-  struct Size { int width; int height; };
+  struct Point {
+    int x;
+    int y;
+  };
+  struct Size {
+    int width;
+    int height;
+  };
   bool Create(const std::wstring& title, const Point& origin, const Size& size);
   void SetQuitOnClose(bool value);
   void Destroy();
