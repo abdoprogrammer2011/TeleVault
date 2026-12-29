@@ -74,8 +74,15 @@ class TeleVaultKeyManager {
 
   static Future<Uint8List> perUserDedupHmac(Uint8List mk, Uint8List plaintext) async {
     final plaintextHash = await Sha256().hash(plaintext);
+    return perUserDedupHmacFromHash(mk, plaintextHash.bytes);
+  }
+
+  static Future<Uint8List> perUserDedupHmacFromHash(
+    Uint8List mk,
+    List<int> plaintextHash,
+  ) async {
     final subkey = await deriveDedupSubkey(mk);
-    final mac = await Hmac.sha256().calculateMac(plaintextHash.bytes, secretKey: subkey);
+    final mac = await Hmac.sha256().calculateMac(plaintextHash, secretKey: subkey);
     return Uint8List.fromList(mac.bytes);
   }
 

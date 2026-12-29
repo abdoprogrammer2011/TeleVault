@@ -131,19 +131,31 @@ async function main() {
     iv.copy(header, 67);
     const envelope = Buffer.concat([header, ciphertext, tag]);
     const hash = crypto.createHash("sha256").update(envelope).digest("base64");
-    await jsonRequest(`/api/v1/files/${file.file_id}/versions/${version.version_id}/chunks/${index}`, {
-      method: "PUT",
-      headers: {
-        authorization: auth.authorization,
-        "content-type": "application/octet-stream",
-        "content-length": String(envelope.length),
-        "idempotency-key": crypto.randomUUID(),
-        "x-televault-chunk-id": chunkIds[index].toString("base64url"),
-        "x-televault-ciphertext-sha256": hash,
-        "x-televault-is-last": index === 1 ? "true" : "false",
-      },
-      body: envelope,
-    });
+    const uploadHeaders = {
+      authorization: auth.authorization,
+      "content-type": "application/octet-stream",
+      "content-length": String(envelope.length),
+      "idempotency-key": crypto.randomUUID(),
+      "x-televault-chunk-id": chunkIds[index].toString("base64url"),
+      "x-televault-ciphertext-sha256": hash,
+      "x-televault-is-last": index === 1 ? "true" : "false",
+    };
+    const uploadChunk = () => jsonRequest(
+      `/api/v1/files/${file.file_id}/versions/${version.version_id}/chunks/${index}`,
+      { method: "PUT", headers: uploadHeaders, body: envelope },
+    );
+    let uploaded;
+    try {
+      uploaded = await uploadChunk();
+    } catch (error) {
+      if (index !== 0 || !String(error).includes("500")) throw error;
+      uploaded = await uploadChunk();
+    }
+    const replayed = await uploadChunk();
+    if (!uploaded.confirmed || !replayed.confirmed ||
+        uploaded.telegram_file_id !== replayed.telegram_file_id) {
+      throw new Error(`chunk ${index} retry was not idempotently confirmed`);
+    }
   }
 
   const restoredChunks = [];

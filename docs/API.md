@@ -88,7 +88,7 @@ Create version:
 ```json
 {
   "random_version_id":"base64",
-  "chunk_size":4096,
+  "chunk_size":8388608,
   "wire_budget":19922944,
   "header_format":"televault-chunk-v1",
   "algorithm":"AES-256-GCM",

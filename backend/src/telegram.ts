@@ -7,7 +7,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
 export interface TelegramAdapter {
-  sendDocument(chatId: number, body: ReadableStream<Uint8Array>, fileName: string): Promise<{ messageId: number; fileId: string }>;
+  sendDocument(chatId: number, body: ReadableStream<Uint8Array>, fileName: string): Promise<{ messageId: number; fileId: string; retryCount: number }>;
   getFile(fileId: string): Promise<ReadableStream<Uint8Array>>;
   apiCall(method: string, body: unknown): Promise<any>;
   sendMessage(chatId: number, text: string): Promise<any>;
@@ -75,15 +75,17 @@ export class TelegramBotAdapter implements TelegramAdapter {
       try {
         let response = await sendOnce();
         let result = await response.json();
+        let retryCount = 0;
         while (response.status === 429) {
           const retryAfter = Number(result.parameters?.retry_after ?? 1);
+          retryCount++;
           await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));
           response = await sendOnce();
           result = await response.json();
         }
         if (!response.ok || result.ok === false) throw new Error(result.description ?? "Telegram send failed");
         const message = result.result;
-        return { messageId: message.message_id, fileId: message.document.file_id };
+        return { messageId: message.message_id, fileId: message.document.file_id, retryCount };
       } finally {
         await fs.promises.unlink(tempPath).catch(() => undefined);
       }

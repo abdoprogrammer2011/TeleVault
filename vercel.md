@@ -25,6 +25,7 @@ Before deploying the Web client:
    - optional Local Bot API variables
 4. Configure the public Telegram webhook to `https://<backend-host>/api/v1/telegram/webhook`.
 5. In Wasmer, set `CORS_ORIGIN=https://televault-app.vercel.app` (the exact browser origin, without a trailing slash or path). Also set `PUBLIC_APP_URL=https://televault-app.vercel.app` so generated share links use the deployed frontend.
+6. Flutter Web sends refresh requests with credentials and also persists its rotated session token through `flutter_secure_storage`'s experimental WebCrypto-backed storage. The latter is encrypted at rest but remains accessible to same-origin scripts; keep the Vercel origin trusted and never persist encryption passwords, recovery keys, or the unlocked master key.
 
 Never put `TELEGRAM_BOT_TOKEN`, webhook secrets, JWT secrets, or TOTP keys in Vercel `NEXT_PUBLIC_*` variables or Flutter `--dart-define`.
 

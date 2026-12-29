@@ -2,6 +2,7 @@ const http = require("http");
 
 const files = new Map();
 let messageId = 1000;
+let failFirstDocument = true;
 
 const server = http.createServer(async (req, res) => {
   res.setHeader("content-type", "application/json");
@@ -9,6 +10,12 @@ const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks);
+    if (failFirstDocument) {
+      failFirstDocument = false;
+      res.statusCode = 503;
+      res.end(JSON.stringify({ ok: false, description: "transient mock delivery failure" }));
+      return;
+    }
     const documentMarker = Buffer.from('name="document"');
     const markerIndex = body.indexOf(documentMarker);
     let payload = body;

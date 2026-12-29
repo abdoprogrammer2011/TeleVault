@@ -22,12 +22,20 @@ import {
 import { TelegramBotAdapter } from "./telegram.js";
 import { validateRegistrationRequest } from "./registration_validation.js";
 import { skipEmptyJsonBodyParsing } from "./empty_json_body.js";
+import { resolveTelegramLinkStatus } from "./telegram_link_status.js";
 
 if (!config.databaseUrl || !config.jwtSecret || !config.refreshSecret) {
   throw new Error("DATABASE_URL, JWT_SECRET, and REFRESH_SECRET are required");
 }
 
 const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
+const refreshCookieOptions = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: process.env.NODE_ENV === "production" ? "none" as const : "lax" as const,
+  path: "/api/v1/auth",
+  maxAge: 30 * 24 * 60 * 60,
+};
 app.addHook("onSend", async (request, reply, payload) => {
   reply.header("X-Content-Type-Options", "nosniff");
   reply.header("X-Frame-Options", "DENY");
@@ -38,9 +46,11 @@ app.addHook("onSend", async (request, reply, payload) => {
   reply.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
   return payload;
 });
+const allowedOrigins = process.env.CORS_ORIGIN?.split(",").map((value) => value.trim()).filter(Boolean);
 await app.register(cors, {
-  origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((value) => value.trim()) : true,
+  origin: allowedOrigins?.length ? allowedOrigins : process.env.NODE_ENV === "production" ? false : true,
   credentials: true,
+  exposedHeaders: ["Retry-After"],
 });
 await app.register(cookie);
 await app.register(multipart, { limits: { fileSize: 19 * 1024 * 1024 } });
@@ -184,10 +194,13 @@ app.post("/api/v1/auth/login", async (request, reply) => {
   const refresh = crypto.randomBytes(48).toString("base64url");
   await pool.query("INSERT INTO refresh_tokens(family_id,token_hash,expires_at) VALUES($1,$2,now()+interval '30 days')",
     [family.rows[0].id, sha256(refresh)]);
-  reply.setCookie("refresh_token", refresh, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/api/v1/auth" });
-  return {
+  reply.setCookie("refresh_token", refresh, refreshCookieOptions);
+  const telegramLink = await pool.query("SELECT state FROM telegram_links WHERE user_id=$1", [user.id]);
+  const response: Record<string, unknown> = {
     access_token: access,
     expires_in: 900,
+    user: { id: user.id, email: user.login_email },
+    telegram_linked: telegramLink.rows[0]?.state === "linked",
     key_record: {
       mk_password_wrap: user.mk_password_wrap?.toString("base64"),
       mk_password_wrap_salt: user.mk_password_wrap_salt?.toString("base64"),
@@ -198,6 +211,8 @@ app.post("/api/v1/auth/login", async (request, reply) => {
       recovery_key_id: user.recovery_key_id,
     },
   };
+  if (request.headers["x-televault-session"] === "secure-storage") response.refresh_token = refresh;
+  return response;
 });
 
 app.post("/api/v1/auth/totp/setup", { preHandler: (app as any).authenticate }, async (request: any) => {
@@ -222,24 +237,33 @@ app.post("/api/v1/auth/totp/enable", { preHandler: (app as any).authenticate }, 
 });
 
 app.post("/api/v1/auth/logout", async (request, reply) => {
-  const refresh = (request as any).cookies?.refresh_token;
+  const bodyRefresh = (request.body as any)?.refresh_token;
+  const refresh = typeof bodyRefresh === "string" ? bodyRefresh : (request as any).cookies?.refresh_token;
   if (refresh) await pool.query("UPDATE refresh_tokens SET revoked_at=now() WHERE token_hash=$1", [sha256(refresh)]);
   reply.clearCookie("refresh_token", { path: "/api/v1/auth" });
   return { ok: true };
 });
 
 app.post("/api/v1/auth/refresh", async (request, reply) => {
-  const refresh = (request as any).cookies?.refresh_token;
-  if (!refresh) return reply.code(401).send({ error: { code: "refresh_required", message: "Refresh session required" } });
+  const bodyRefresh = (request.body as any)?.refresh_token;
+  const refresh = typeof bodyRefresh === "string" ? bodyRefresh : (request as any).cookies?.refresh_token;
+  if (!refresh) {
+    reply.clearCookie("refresh_token", { path: "/api/v1/auth" });
+    return reply.code(401).send({ error: { code: "refresh_required", message: "Refresh session required" } });
+  }
   const current = await pool.query(
     `SELECT t.id,t.family_id,t.expires_at,t.revoked_at,t.replaced_by,f.user_id,f.revoked_at AS family_revoked
        FROM refresh_tokens t JOIN refresh_token_families f ON f.id=t.family_id
       WHERE t.token_hash=$1`,
     [sha256(refresh)]);
-  if (!current.rowCount) return reply.code(401).send({ error: { code: "invalid_refresh", message: "Invalid refresh token" } });
+  if (!current.rowCount) {
+    reply.clearCookie("refresh_token", { path: "/api/v1/auth" });
+    return reply.code(401).send({ error: { code: "invalid_refresh", message: "Invalid refresh token" } });
+  }
   const token = current.rows[0];
   if (token.revoked_at || token.family_revoked || token.replaced_by || new Date(token.expires_at) <= new Date()) {
     await pool.query("UPDATE refresh_token_families SET revoked_at=now() WHERE id=$1", [token.family_id]);
+    reply.clearCookie("refresh_token", { path: "/api/v1/auth" });
     return reply.code(401).send({ error: { code: "refresh_reuse", message: "Refresh token reuse detected; session revoked" } });
   }
   const next = crypto.randomBytes(48).toString("base64url");
@@ -248,8 +272,36 @@ app.post("/api/v1/auth/refresh", async (request, reply) => {
     [token.family_id, sha256(next)]);
   await pool.query("UPDATE refresh_tokens SET revoked_at=now(),replaced_by=$1 WHERE id=$2", [inserted.rows[0].id, token.id]);
   const access = app.jwt.sign({ sub: token.user_id }, { expiresIn: "15m" });
-  reply.setCookie("refresh_token", next, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/api/v1/auth" });
-  return { access_token: access, expires_in: 900 };
+  reply.setCookie("refresh_token", next, refreshCookieOptions);
+  const userResult = await pool.query(
+    `SELECT id,login_email,mk_password_wrap,mk_password_wrap_salt,mk_password_wrap_kdf_params,
+            mk_recovery_wrap,mk_recovery_wrap_salt,mk_recovery_wrap_kdf_params,recovery_key_id
+       FROM users WHERE id=$1`,
+    [token.user_id]);
+  if (!userResult.rowCount) {
+    await pool.query("UPDATE refresh_token_families SET revoked_at=now() WHERE id=$1", [token.family_id]);
+    reply.clearCookie("refresh_token", { path: "/api/v1/auth" });
+    return reply.code(401).send({ error: { code: "user_unavailable", message: "Session account is unavailable" } });
+  }
+  const user = userResult.rows[0];
+  const telegramLink = await pool.query("SELECT state FROM telegram_links WHERE user_id=$1", [user.id]);
+  const response: Record<string, unknown> = {
+    access_token: access,
+    expires_in: 900,
+    user: { id: user.id, email: user.login_email },
+    telegram_linked: telegramLink.rows[0]?.state === "linked",
+    key_record: {
+      mk_password_wrap: user.mk_password_wrap?.toString("base64"),
+      mk_password_wrap_salt: user.mk_password_wrap_salt?.toString("base64"),
+      mk_password_wrap_kdf_params: user.mk_password_wrap_kdf_params,
+      mk_recovery_wrap: user.mk_recovery_wrap?.toString("base64"),
+      mk_recovery_wrap_salt: user.mk_recovery_wrap_salt?.toString("base64"),
+      mk_recovery_wrap_kdf_params: user.mk_recovery_wrap_kdf_params,
+      recovery_key_id: user.recovery_key_id,
+    },
+  };
+  if (request.headers["x-televault-session"] === "secure-storage") response.refresh_token = next;
+  return response;
 });
 
 app.post("/api/v1/auth/sessions/revoke", { preHandler: (app as any).authenticate }, async (request: any) => {
@@ -350,9 +402,14 @@ app.post("/api/v1/telegram/webhook", async (request, reply) => {
 
 app.post("/api/v1/telegram/link/start", { preHandler: (app as any).authenticate }, async (request: any) => {
   const code = crypto.randomBytes(24).toString("base64url");
-  await pool.query("INSERT INTO telegram_link_codes(code_hash,user_id,expires_at) VALUES($1,$2,now()+interval '10 minutes')",
+  const inserted = await pool.query(
+    "INSERT INTO telegram_link_codes(code_hash,user_id,expires_at) VALUES($1,$2,now()+interval '10 minutes') RETURNING expires_at",
     [sha256(code), request.user.sub]);
-  return { deep_link: `https://t.me/${process.env.TELEGRAM_BOT_USERNAME}?start=${code}`, expires_in: 600 };
+  return {
+    deep_link: `https://t.me/${process.env.TELEGRAM_BOT_USERNAME}?start=${code}`,
+    expires_at: inserted.rows[0].expires_at,
+    expires_in: 600,
+  };
 });
 
 app.post("/api/v1/index-snapshots", { preHandler: (app as any).authenticate }, async (request: any, reply) => {
@@ -448,8 +505,14 @@ app.post("/api/v1/index-snapshots/:snapshotId/pin", { preHandler: (app as any).a
 });
 
 app.get("/api/v1/telegram/link/status", { preHandler: (app as any).authenticate }, async (request: any) => {
-  const result = await pool.query("SELECT state,chat_id,linked_at FROM telegram_links WHERE user_id=$1", [request.user.sub]);
-  return result.rows[0] ?? { state: "pending", chat_id: null };
+  const [link, code] = await Promise.all([
+    pool.query("SELECT state,chat_id,linked_at,revoked_at FROM telegram_links WHERE user_id=$1", [request.user.sub]),
+    pool.query(
+      `SELECT expires_at,consumed_at,created_at,(expires_at>now()) AS is_active FROM telegram_link_codes
+        WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1`,
+      [request.user.sub]),
+  ]);
+  return resolveTelegramLinkStatus(link.rows[0], code.rows[0]);
 });
 
 app.delete("/api/v1/telegram/link", { preHandler: (app as any).authenticate }, async (request: any, reply) => {
@@ -784,7 +847,16 @@ app.put("/api/v1/files/:fileId/versions/:versionId/chunks/:chunkIndex", {
     [versionId, fileId, request.user.sub]);
   if (!ownership.rowCount) return reply.code(404).send({ error: { code: "not_found", message: "Version not found" } });
 
-  const size = Number(request.headers["content-length"] ?? 0);
+  const bodyBuffer = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
+  const size = bodyBuffer.length;
+  const declaredSize = request.headers["content-length"];
+  if (declaredSize && Number(declaredSize) !== size) {
+    return reply.code(400).send({ error: { code: "invalid_chunk_size", message: "Content-Length does not match received ciphertext" } });
+  }
+  const actualHash = crypto.createHash("sha256").update(bodyBuffer).digest();
+  if (!actualHash.equals(Buffer.from(String(hashHeader), "base64"))) {
+    return reply.code(422).send({ error: { code: "ciphertext_hash_mismatch", message: "Ciphertext hash mismatch" } });
+  }
   const chunkId = Buffer.from(String(chunkIdHeader), "base64url");
   const cipherHash = Buffer.from(String(hashHeader), "base64");
   const chunkIdConflict = await pool.query(
@@ -806,46 +878,64 @@ app.put("/api/v1/files/:fileId/versions/:versionId/chunks/:chunkIndex", {
        FROM chunk_operations o LEFT JOIN chunks c ON c.id=o.chunk_id
       WHERE o.file_version_id=$1 AND o.chunk_index=$2`,
     [versionId, Number(chunkIndex)]);
+  let operationId: string | undefined;
   for (const row of prior.rows) {
-    if (row.random_chunk_id.equals(chunkId) &&
-        row.ciphertext_hash.equals(cipherHash) && row.ciphertext_size === size) {
-      return { chunk_index: Number(chunkIndex), confirmed: row.upload_state === "confirmed", telegram_file_id: row.telegram_file_id, telegram_message_id: row.telegram_message_id };
+    if (String(row.idempotency_key) === String(idem) &&
+        row.random_chunk_id.equals(chunkId) &&
+        row.ciphertext_hash.equals(cipherHash) &&
+        Number(row.ciphertext_size) === size) {
+      if (row.upload_state === "confirmed" && row.telegram_file_id) {
+        return {
+          chunk_index: Number(chunkIndex),
+          confirmed: true,
+          telegram_file_id: row.telegram_file_id,
+          telegram_message_id: row.telegram_message_id,
+        };
+      }
+      operationId = row.id;
+      break;
     }
   }
-  if (prior.rowCount) return reply.code(409).send({ error: { code: "chunk_conflict", message: "Chunk index or chunk ID conflicts with an existing operation" } });
+  if (prior.rowCount && !operationId) {
+    return reply.code(409).send({ error: { code: "chunk_conflict", message: "Chunk index or chunk ID conflicts with an existing operation" } });
+  }
 
   const link = await pool.query("SELECT chat_id FROM telegram_links WHERE user_id=$1 AND state='linked'", [request.user.sub]);
   if (!link.rowCount) return reply.code(409).send({ error: { code: "telegram_not_linked", message: "Link Telegram first" } });
 
-  const operation = await pool.query(
-    `INSERT INTO chunk_operations(file_version_id,chunk_index,idempotency_key,random_chunk_id,ciphertext_hash,ciphertext_size)
-     VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
-    [versionId, Number(chunkIndex), idem, chunkId, cipherHash, size]);
-  if (!operation.rowCount) return reply.code(409).send({ error: { code: "chunk_conflict", message: "Idempotency operation conflicts" } });
+  if (!operationId) {
+    const operation = await pool.query(
+      `INSERT INTO chunk_operations(file_version_id,chunk_index,idempotency_key,random_chunk_id,ciphertext_hash,ciphertext_size)
+       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
+      [versionId, Number(chunkIndex), idem, chunkId, cipherHash, size]);
+    if (!operation.rowCount) {
+      return reply.code(409).send({ error: { code: "chunk_conflict", message: "Idempotency operation conflicts" } });
+    }
+    operationId = operation.rows[0].id;
+  }
 
-  const bodyBuffer = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
-  if (bodyBuffer.length !== size) return reply.code(400).send({ error: { code: "invalid_chunk_size", message: "Content-Length does not match received ciphertext" } });
-  const webStream = bufferToReadableStream(bodyBuffer);
-  const [toTelegram, toHash] = webStream.tee();
-  const hashPromise = (async () => {
-    const hasher = crypto.createHash("sha256");
-    for await (const block of Readable.fromWeb(toHash as any)) hasher.update(block);
-    return hasher.digest();
-  })();
-  const sent = await telegram.sendDocument(Number(link.rows[0].chat_id), toTelegram, `televault-${fileId}-${versionId}-${chunkIndex}.bin`);
-  const actualHash = await hashPromise;
-  if (!actualHash.equals(cipherHash)) return reply.code(422).send({ error: { code: "ciphertext_hash_mismatch", message: "Ciphertext hash mismatch" } });
+  const sent = await telegram.sendDocument(
+    Number(link.rows[0].chat_id),
+    bufferToReadableStream(bodyBuffer),
+    `televault-${fileId}-${versionId}-${chunkIndex}.bin`,
+  );
 
   const chunk = await pool.query(
     `INSERT INTO chunks(file_version_id,chunk_index,random_chunk_id,is_last_chunk,ciphertext_hash,ciphertext_size,telegram_file_id,telegram_message_id,upload_state,confirmed_at)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,'confirmed',now()) ON CONFLICT(file_version_id,chunk_index) DO NOTHING RETURNING id`,
     [versionId, Number(chunkIndex), chunkId, request.headers["x-televault-is-last"] === "true", cipherHash, size, sent.fileId, sent.messageId]);
   if (!chunk.rowCount) return reply.code(409).send({ error: { code: "chunk_conflict", message: "Chunk index was concurrently confirmed" } });
-  await pool.query("UPDATE chunk_operations SET chunk_id=$1 WHERE id=$2", [chunk.rows[0].id, operation.rows[0].id]);
+  await pool.query("UPDATE chunk_operations SET chunk_id=$1 WHERE id=$2", [chunk.rows[0].id, operationId]);
   if (request.headers["x-televault-is-last"] === "true") {
     await pool.query("UPDATE file_versions SET state='ready' WHERE id=$1", [versionId]);
   }
-  return reply.code(200).send({ chunk_index: Number(chunkIndex), confirmed: true, telegram_file_id: sent.fileId, telegram_message_id: sent.messageId });
+  return reply.code(200).send({
+    chunk_index: Number(chunkIndex),
+    confirmed: true,
+    telegram_file_id: sent.fileId,
+    telegram_message_id: sent.messageId,
+    telegram_retry_count: sent.retryCount,
+  });
 });
 
 app.addHook("onClose", async () => pool.end());
