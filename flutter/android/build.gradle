@@ -10,14 +10,11 @@ subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
 }
 subprojects {
-    project.plugins.withId("com.android.application") {
-        project.android {
-            compileSdk 36
-        }
-    }
-    project.plugins.withId("com.android.library") {
-        project.android {
-            compileSdk 36
+    afterEvaluate { project ->
+        if (project.hasProperty("android")) {
+            project.android {
+                compileSdk 36
+            }
         }
     }
 }
