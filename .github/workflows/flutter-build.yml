@@ -100,6 +100,17 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release
 
+      - name: Show Windows install manifest on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          $manifest = Get-ChildItem -Path "build\windows" -Filter install_manifest.txt -Recurse |
+            Select-Object -First 1 -ExpandProperty FullName
+          if ($manifest) {
+            Write-Host "Install manifest: $manifest"
+            Get-Content $manifest
+          }
+
       - name: Package Windows release
         run: |
           $release = Join-Path $PWD "build\windows\x64\runner\Release"

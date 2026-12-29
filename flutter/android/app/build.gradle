@@ -13,7 +13,7 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace "com.televault.app"
     // Android plugins such as file_picker/lifecycle require API 36.
-    compileSdk 36
+    compileSdkVersion 36
     ndkVersion flutter.ndkVersion
 
     compileOptions {
