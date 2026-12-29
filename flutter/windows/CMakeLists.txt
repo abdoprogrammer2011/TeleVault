@@ -21,6 +21,18 @@ add_subdirectory(runner)
 
 include(flutter/generated_plugins.cmake)
 
+set(BUILD_BUNDLE_DIR "$<TARGET_FILE_DIR:${BINARY_NAME}>")
+set(CMAKE_INSTALL_PREFIX "${BUILD_BUNDLE_DIR}" CACHE PATH "Install path" FORCE)
+
+install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "."
+  COMPONENT Runtime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/flutter_windows.dll"
+  DESTINATION "." COMPONENT Runtime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/icudtl.dat"
+  DESTINATION "data" COMPONENT Runtime)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/build/flutter_assets"
+  DESTINATION "data" COMPONENT Runtime)
+
 foreach(PLUGIN IN LISTS FLUTTER_PLUGIN_NAMES)
   add_compile_definitions(UNICODE _UNICODE)
 endforeach()

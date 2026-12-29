@@ -107,7 +107,22 @@ jobs:
             $release = Join-Path $PWD "build\windows\runner\Release"
           }
           if (-not (Test-Path $release)) {
+            $release = Get-ChildItem -Path "build\windows" -Filter "televault.exe" -Recurse |
+              Select-Object -First 1 -ExpandProperty DirectoryName
+          }
+          if (-not $release -or -not (Test-Path $release)) {
             throw "Windows Release folder not found"
+          }
+          $flutterDll = Get-ChildItem -Path "build\windows" -Filter "flutter_windows.dll" -Recurse |
+            Select-Object -First 1
+          if ($flutterDll -and -not (Test-Path (Join-Path $release "flutter_windows.dll"))) {
+            Copy-Item $flutterDll.FullName -Destination $release -Force
+          }
+          $flutterAssets = Get-ChildItem -Path "build\windows" -Directory -Filter "flutter_assets" -Recurse |
+            Select-Object -First 1
+          if ($flutterAssets -and -not (Test-Path (Join-Path $release "data\flutter_assets"))) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $release "data") | Out-Null
+            Copy-Item $flutterAssets.FullName -Destination (Join-Path $release "data") -Recurse -Force
           }
           $required = @("televault.exe", "flutter_windows.dll", "data")
           foreach ($entry in $required) {
