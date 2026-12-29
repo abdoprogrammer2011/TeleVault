@@ -3,54 +3,74 @@ cmake_minimum_required(VERSION 3.14)
 set(EPHEMERAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ephemeral")
 include("${EPHEMERAL_DIR}/generated_config.cmake")
 
-set(FLUTTER_LIBRARY "${EPHEMERAL_DIR}/flutter_windows.dll")
+set(WRAPPER_ROOT "${EPHEMERAL_DIR}/cpp_client_wrapper")
 
-if(DEFINED FLUTTER_TARGET_PLATFORM)
-  message(STATUS "Flutter target platform: ${FLUTTER_TARGET_PLATFORM}")
+if(NOT DEFINED FLUTTER_TARGET_PLATFORM)
+  set(FLUTTER_TARGET_PLATFORM "windows-x64")
 endif()
 
-add_custom_command(
-  OUTPUT "${FLUTTER_LIBRARY}" ${FLUTTER_LIBRARY_HEADERS}
-  COMMAND "${FLUTTER_ROOT}/bin/cache/dart-sdk/bin/dart" --disable-dart-dev
-          "${FLUTTER_ROOT}/packages/flutter_tools/bin/flutter_tools.dart"
-          assemble
-          --no-version-check
-          --output="${EPHEMERAL_DIR}"
-          ${FLUTTER_ASSEMBLE_ARGS}
-  DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
-  VERBATIM
+set(FLUTTER_LIBRARY "${EPHEMERAL_DIR}/flutter_windows.dll")
+set(FLUTTER_LIBRARY_HEADERS
+  "${EPHEMERAL_DIR}/flutter_export.h"
+  "${EPHEMERAL_DIR}/flutter_windows.h"
+  "${EPHEMERAL_DIR}/flutter_messenger.h"
+  "${EPHEMERAL_DIR}/flutter_plugin_registrar.h"
+  "${EPHEMERAL_DIR}/flutter_texture_registrar.h"
 )
-
-add_custom_target(flutter_assemble DEPENDS "${FLUTTER_LIBRARY}")
 
 add_library(flutter INTERFACE)
 target_include_directories(flutter INTERFACE "${EPHEMERAL_DIR}")
-target_link_libraries(flutter INTERFACE "${FLUTTER_LIBRARY}")
+target_link_libraries(flutter INTERFACE "${FLUTTER_LIBRARY}.lib")
+add_dependencies(flutter flutter_assemble)
 
-set(WRAPPER_ROOT "${EPHEMERAL_DIR}/cpp_client_wrapper")
-add_library(flutter_wrapper_plugin STATIC
-  "${WRAPPER_ROOT}/engine_method_result.cc"
+set(CPP_WRAPPER_SOURCES_CORE
+  "${WRAPPER_ROOT}/core_implementations.cc"
+  "${WRAPPER_ROOT}/standard_codec.cc"
+)
+set(CPP_WRAPPER_SOURCES_PLUGIN
+  "${WRAPPER_ROOT}/plugin_registrar.cc"
+)
+set(CPP_WRAPPER_SOURCES_APP
   "${WRAPPER_ROOT}/flutter_engine.cc"
   "${WRAPPER_ROOT}/flutter_view_controller.cc"
 )
-target_include_directories(flutter_wrapper_plugin PUBLIC "${WRAPPER_ROOT}")
+
+add_library(flutter_wrapper_plugin STATIC
+  ${CPP_WRAPPER_SOURCES_CORE}
+  ${CPP_WRAPPER_SOURCES_PLUGIN}
+)
+apply_standard_settings(flutter_wrapper_plugin)
+set_target_properties(flutter_wrapper_plugin PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(flutter_wrapper_plugin PROPERTIES CXX_VISIBILITY_PRESET hidden)
 target_link_libraries(flutter_wrapper_plugin PUBLIC flutter)
+target_include_directories(flutter_wrapper_plugin PUBLIC "${WRAPPER_ROOT}/include")
+add_dependencies(flutter_wrapper_plugin flutter_assemble)
 
 add_library(flutter_wrapper_app STATIC
-  "${WRAPPER_ROOT}/engine_method_result.cc"
-  "${WRAPPER_ROOT}/flutter_engine.cc"
-  "${WRAPPER_ROOT}/flutter_view_controller.cc"
-  "${CMAKE_CURRENT_SOURCE_DIR}/generated_plugin_registrant.cc"
+  ${CPP_WRAPPER_SOURCES_CORE}
+  ${CPP_WRAPPER_SOURCES_APP}
 )
-target_include_directories(flutter_wrapper_app PUBLIC "${WRAPPER_ROOT}")
+apply_standard_settings(flutter_wrapper_app)
 target_link_libraries(flutter_wrapper_app PUBLIC flutter)
+target_include_directories(flutter_wrapper_app PUBLIC "${WRAPPER_ROOT}/include")
+add_dependencies(flutter_wrapper_app flutter_assemble)
 
-function(APPLY_STANDARD_SETTINGS TARGET)
-  target_compile_features(${TARGET} PUBLIC cxx_std_17)
-  set_target_properties(${TARGET} PROPERTIES
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN YES)
-endfunction()
-
-include("${EPHEMERAL_DIR}/generated_plugins.cmake")
+set(PHONY_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/_phony_")
+set_source_files_properties("${PHONY_OUTPUT}" PROPERTIES SYMBOLIC TRUE)
+add_custom_command(
+  OUTPUT ${FLUTTER_LIBRARY} ${FLUTTER_LIBRARY_HEADERS}
+    ${CPP_WRAPPER_SOURCES_CORE} ${CPP_WRAPPER_SOURCES_PLUGIN}
+    ${CPP_WRAPPER_SOURCES_APP} ${PHONY_OUTPUT}
+  COMMAND ${CMAKE_COMMAND} -E env
+    ${FLUTTER_TOOL_ENVIRONMENT}
+    "${FLUTTER_ROOT}/packages/flutter_tools/bin/tool_backend.bat"
+      ${FLUTTER_TARGET_PLATFORM} $<CONFIG>
+  VERBATIM
+)
+add_custom_target(flutter_assemble DEPENDS
+  "${FLUTTER_LIBRARY}"
+  ${FLUTTER_LIBRARY_HEADERS}
+  ${CPP_WRAPPER_SOURCES_CORE}
+  ${CPP_WRAPPER_SOURCES_PLUGIN}
+  ${CPP_WRAPPER_SOURCES_APP}
+)
