@@ -184,8 +184,10 @@ jobs:
           New-ItemProperty -Path $dumpKey -Name DumpCount -Value 1 -PropertyType DWord | Out-Null
           Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
           $process = Start-Process -FilePath $exe -WorkingDirectory $release -PassThru
+          $exitedDuringStartup = $false
           try {
             if ($process.WaitForExit(15000)) {
+              $exitedDuringStartup = $true
               throw "televault.exe exited during startup with code $($process.ExitCode)"
             }
             if (-not (Test-Path $startupLog)) {
@@ -203,6 +205,19 @@ jobs:
             if (-not $process.HasExited) {
               Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
               $process.WaitForExit(5000) | Out-Null
+            }
+            if ($exitedDuringStartup) {
+              $dumpDeadline = [DateTime]::UtcNow.AddSeconds(15)
+              do {
+                $dumps = @(Get-ChildItem -LiteralPath $dumpFolder -Filter "*.dmp" -File -ErrorAction SilentlyContinue)
+                if ($dumps.Count -gt 0) {
+                  break
+                }
+                Start-Sleep -Seconds 1
+              } while ([DateTime]::UtcNow -lt $dumpDeadline)
+              if ($dumps.Count -eq 0) {
+                Write-Host "Windows Error Reporting did not produce a minidump."
+              }
             }
             if (Test-Path $startupLog) {
               Copy-Item $startupLog $copiedLog -Force
