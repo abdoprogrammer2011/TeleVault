@@ -153,6 +153,7 @@ jobs:
           $required = @(
             "televault.exe",
             "flutter_windows.dll",
+            "data\app.so",
             "data\icudtl.dat",
             "flutter_secure_storage_windows_plugin.dll",
             "pdfx_plugin.dll",
