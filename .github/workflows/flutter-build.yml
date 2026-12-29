@@ -157,6 +157,18 @@ jobs:
           $exe = Join-Path $release "televault.exe"
           $startupLog = Join-Path ([System.IO.Path]::GetTempPath()) "televault-startup.log"
           $copiedLog = Join-Path $PWD "build\windows\televault-startup.log"
+          $dumpFolder = Join-Path $PWD "build\windows\crash-dumps"
+          $dumpRoot = "HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps"
+          $dumpKey = Join-Path $dumpRoot "televault.exe"
+          if (Test-Path $dumpKey) {
+            throw "Unexpected pre-existing per-app crash dump configuration: $dumpKey"
+          }
+          New-Item -ItemType Directory -Force -Path $dumpFolder | Out-Null
+          New-Item -Path $dumpRoot -Force | Out-Null
+          New-Item -Path $dumpKey | Out-Null
+          New-ItemProperty -Path $dumpKey -Name DumpFolder -Value $dumpFolder -PropertyType ExpandString | Out-Null
+          New-ItemProperty -Path $dumpKey -Name DumpType -Value 1 -PropertyType DWord | Out-Null
+          New-ItemProperty -Path $dumpKey -Name DumpCount -Value 1 -PropertyType DWord | Out-Null
           Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
           $process = Start-Process -FilePath $exe -WorkingDirectory $release -PassThru
           try {
@@ -182,6 +194,17 @@ jobs:
             if (Test-Path $startupLog) {
               Copy-Item $startupLog $copiedLog -Force
             }
+            Remove-Item $dumpKey -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Show Windows startup log on failure
+        if: failure()
+        run: |
+          $log = Join-Path $PWD "build\windows\televault-startup.log"
+          if (Test-Path $log) {
+            Get-Content $log
+          } else {
+            Write-Host "No Windows startup log was produced."
           }
 
       - name: Package Windows release
@@ -205,6 +228,7 @@ jobs:
           path: |
             flutter/build/windows/**/*.pdb
             flutter/build/windows/televault-startup.log
+            flutter/build/windows/crash-dumps/*.dmp
           if-no-files-found: warn
 
       - name: Upload Windows release
