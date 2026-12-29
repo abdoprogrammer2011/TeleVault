@@ -87,6 +87,7 @@ class ApiClient {
     final response = await http.post(
       Uri.parse('$baseUrl/api/v1/telegram/link/start'),
       headers: _headers,
+      body: jsonEncode(<String, dynamic>{}),
     );
     return _decode(response);
   }

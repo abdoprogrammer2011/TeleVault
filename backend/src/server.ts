@@ -21,6 +21,7 @@ import {
 } from "./auth.js";
 import { TelegramBotAdapter } from "./telegram.js";
 import { validateRegistrationRequest } from "./registration_validation.js";
+import { skipEmptyJsonBodyParsing } from "./empty_json_body.js";
 
 if (!config.databaseUrl || !config.jwtSecret || !config.refreshSecret) {
   throw new Error("DATABASE_URL, JWT_SECRET, and REFRESH_SECRET are required");
@@ -84,6 +85,7 @@ app.addHook("onRequest", async (request, reply) => {
     if (length > 20 * 1024 * 1024) {
       return reply.code(413).send({ error: { code: "payload_too_large", message: "Payload exceeds 20 MiB" } });
     }
+    skipEmptyJsonBodyParsing(request);
   }
 });
 
