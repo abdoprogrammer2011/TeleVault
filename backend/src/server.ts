@@ -8,7 +8,17 @@ import crypto from "node:crypto";
 import { Readable } from "node:stream";
 import { config } from "./config.js";
 import { pool } from "./db.js";
-import { decryptTotpSecret, encryptTotpSecret, hashLoginPassword, sha256, totpSecret, verifyLoginPassword, verifyTotp } from "./auth.js";
+import {
+  decryptTotpSecret,
+  encryptTotpSecret,
+  hashPassword,
+  passwordHashNeedsRehash,
+  PasswordHashUnavailableError,
+  sha256,
+  totpSecret,
+  verifyPassword,
+  verifyTotp,
+} from "./auth.js";
 import { TelegramBotAdapter } from "./telegram.js";
 
 if (!config.databaseUrl || !config.jwtSecret || !config.refreshSecret) {
@@ -101,7 +111,7 @@ app.post("/api/v1/auth/register", async (request, reply) => {
       !body?.recovery_key_id) {
     return reply.code(400).send({ error: { code: "invalid_request", message: "Missing account key envelopes" } });
   }
-  const login = await hashLoginPassword(body.login_password);
+  const login = await hashPassword(body.login_password);
   const recovery = await pool.query(
     `INSERT INTO users (
       login_email,login_password_verifier,login_password_salt,login_password_kdf_params,
@@ -124,10 +134,23 @@ app.post("/api/v1/auth/login", async (request, reply) => {
     return reply.code(400).send({ error: { code: "invalid_request", message: "login_email and login_password required" } });
   }
   const result = await pool.query("SELECT * FROM users WHERE login_email=$1", [body?.login_email]);
-  if (!result.rowCount || !(await verifyLoginPassword(body.login_password, result.rows[0].login_password_verifier))) {
+  if (!result.rowCount) {
     return reply.code(401).send({ error: { code: "invalid_credentials", message: "Invalid credentials" } });
   }
   const user = result.rows[0];
+  let passwordValid: boolean;
+  try {
+    passwordValid = await verifyPassword(body.login_password, user.login_password_verifier);
+  } catch (error) {
+    if (!(error instanceof PasswordHashUnavailableError)) throw error;
+    request.log.error({ err: error }, "Password hash cannot be verified in this runtime");
+    return reply.code(503).send({
+      error: { code: "password_hash_unavailable", message: "Authentication is temporarily unavailable" },
+    });
+  }
+  if (!passwordValid) {
+    return reply.code(401).send({ error: { code: "invalid_credentials", message: "Invalid credentials" } });
+  }
   if (user.totp_enabled) {
     const totpValid = body.totp && verifyTotp(decryptTotpSecret(user.totp_secret_ciphertext, process.env.TOTP_MASTER_KEY ?? ""), body.totp);
     let backupValid = false;
@@ -143,6 +166,15 @@ app.post("/api/v1/auth/login", async (request, reply) => {
     if (!totpValid && !backupValid) {
       return reply.code(401).send({ error: { code: "totp_required", message: "Valid TOTP or unused backup code required" } });
     }
+  }
+  if (await passwordHashNeedsRehash(user.login_password_verifier)) {
+    const updated = await hashPassword(body.login_password);
+    await pool.query(
+      `UPDATE users SET login_password_verifier=$1,login_password_salt=$2,
+          login_password_kdf_params=$3,updated_at=now()
+        WHERE id=$4 AND login_password_verifier=$5`,
+      [updated.verifier, updated.salt, updated.params, user.id, user.login_password_verifier],
+    );
   }
   const access = app.jwt.sign({ sub: user.id }, { expiresIn: "15m" });
   const family = await pool.query("INSERT INTO refresh_token_families(user_id) VALUES($1) RETURNING id", [user.id]);

@@ -18,6 +18,7 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-televault}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-televault}
       PORT: ${PORT:-3000}
+      PASSWORD_HASH_DRIVER: ${PASSWORD_HASH_DRIVER:-auto}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       REFRESH_SECRET: ${REFRESH_SECRET:?REFRESH_SECRET is required}
@@ -34,9 +35,9 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:${PORT:-3000}"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 30

@@ -179,7 +179,7 @@ Deployment:
 4. Ensure reverse proxy does not log URL fragments (fragments are not sent to server, so normally absent).
 5. Verify share revocation/expiry and bot command responses with a real Telegram test account.
 
-Remaining checks: Docker/PostgreSQL, Flutter SDK, real Telegram, and platform preview/toolchain builds are not claimed executed.
+Remaining checks: real Telegram, Flutter SDK, platform preview/toolchain builds, and full production Compose deployment remain unverified. A disposable PostgreSQL-backed backend auth smoke test has been executed.
 
 ## Production deployment
 
@@ -190,3 +190,27 @@ Remaining checks: Docker/PostgreSQL, Flutter SDK, real Telegram, and platform pr
 - Configure Telegram webhook and bot token only in backend environment.
 - Pin container digests and apply dependency vulnerability scans.
 - Preserve Telegram 48-hour deletion caveat in support/UI.
+
+### Backend container and WASI compatibility
+
+Build the production image from the backend directory:
+
+```bash
+docker build -t televault-backend:local ./backend
+```
+
+For the full Compose stack, populate the required values from `.env.example` in `.env`, then run:
+
+```bash
+docker compose up --build -d
+docker compose ps
+docker compose logs -f backend
+```
+
+The image installs production dependencies separately, builds with `tsc`, runs migrations, then starts `node dist/src/server.js` as the non-root `node` user. It listens on `0.0.0.0` and uses `PORT` (default `3000`). Its `/health` check is a liveness check; it does not prove PostgreSQL or Telegram availability. Docker Compose passes `PORT` through to the published port and health check.
+
+For multi-replica deployments, run `node dist/src/migrate.js` once as a deployment job, then start replicas with command `node dist/src/server.js`; do not run migrations independently in every replica.
+
+Password hashes use Argon2id when its native addon is available (`PASSWORD_HASH_DRIVER=auto`, the default). If that addon is unavailable, hashing falls back to WebCrypto PBKDF2-HMAC-SHA-256 (600,000 iterations) with a versioned `tvpbkdf2$1$...` verifier; the runtime must provide WebCrypto secure randomness and PBKDF2. Argon2 PHC verifiers remain compatible on standard Node/Linux. They cannot be verified on a runtime without the Argon2 addon. Before moving an existing database to WASI, run the native Node backend with `PASSWORD_HASH_DRIVER=pbkdf2`; successful logins (after TOTP, if enabled) rehash Argon2 accounts in place. Dormant accounts cannot be transparently converted and must remain on an Argon2-capable host until a supported password-reset process is available. The PBKDF2 format is portable but is not memory-hard like Argon2id.
+
+This password fallback does not make the entire server WASI-compatible: Argon2 is the native addon; `otplib` is pure JavaScript; `pg` is JavaScript but needs TCP/TLS networking; Fastify and its plugins need Node HTTP/stream APIs; and Telegram uploads need filesystem, streams, and outbound fetch. Check that the selected Wasmer runtime provides these capabilities; otherwise run the backend in the supplied Linux container.
