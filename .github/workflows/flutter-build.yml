@@ -217,12 +217,128 @@ jobs:
               } while ([DateTime]::UtcNow -lt $dumpDeadline)
               if ($dumps.Count -eq 0) {
                 Write-Host "Windows Error Reporting did not produce a minidump."
+                Write-Host "WER_DUMP_CHECK=FAIL"
+              } else {
+                Write-Host "WER_DUMP_CHECK=PASS"
               }
+              if (-not (Test-Path $startupLog)) {
+                Write-Host "STARTUP_LOG_CHECK=FAIL (startup log missing)"
+              } else {
+                $crashLog = Get-Content -LiteralPath $startupLog -Raw
+                if ($crashLog.Contains("native_start") -and $crashLog.Contains("before_plugin_registration")) {
+                  Write-Host "STARTUP_LOG_CHECK=PASS (reached before_plugin_registration)"
+                } else {
+                  Write-Host "STARTUP_LOG_CHECK=FAIL (missing native startup milestones)"
+                }
+              }
+            }
+            $dumps = @(Get-ChildItem -LiteralPath $dumpFolder -File -ErrorAction SilentlyContinue)
+            Write-Host "Windows crash-dump folder contents: $dumpFolder"
+            if ($dumps.Count -eq 0) {
+              Write-Host "(empty)"
+            } else {
+              $dumps | Select-Object Name, Length, LastWriteTimeUtc | Format-Table -AutoSize | Out-String | Write-Host
             }
             if (Test-Path $startupLog) {
               Copy-Item $startupLog $copiedLog -Force
             }
             Remove-Item $dumpKey -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Isolate Windows plugin registration
+        if: failure()
+        continue-on-error: true
+        run: |
+          $registrant = Join-Path $PWD "windows\flutter\generated_plugin_registrant.cc"
+          $release = Join-Path $PWD "build\windows\x64\runner\Release"
+          $cmakeBuild = Join-Path $PWD "build\windows\x64"
+          $startupLog = Join-Path ([System.IO.Path]::GetTempPath()) "televault-startup.log"
+          $diagnostics = Join-Path $PWD "build\windows\plugin-isolation"
+          $diagnosticLog = Join-Path $PWD "build\windows\plugin-isolation.log"
+          New-Item -ItemType Directory -Force -Path $diagnostics | Out-Null
+          Set-Content -LiteralPath $diagnosticLog -Value "Windows plugin registration isolation"
+          function Write-Diagnostic([string] $message) {
+            Add-Content -LiteralPath $diagnosticLog -Value $message
+            Write-Host $message
+          }
+          if (-not (Test-Path $registrant) -or -not (Test-Path (Join-Path $release "televault.exe"))) {
+            Write-Diagnostic "Skipped: generated registrant or Windows release executable is missing."
+            exit 0
+          }
+          $original = [System.IO.File]::ReadAllText($registrant)
+          $functionPattern = '(?s)(?<prefix>void\s+RegisterPlugins\s*\([^)]*\)\s*\{)(?<body>.*?)(?<suffix>\})'
+          $functionMatch = [regex]::Match($original, $functionPattern)
+          if (-not $functionMatch.Success) {
+            Write-Diagnostic "Skipped: RegisterPlugins function was not found."
+            exit 0
+          }
+          $body = $functionMatch.Groups["body"].Value
+          $calls = @([regex]::Matches($body, '(?s)\b(?<name>[A-Za-z_]\w*RegisterWithRegistrar)\s*\([^;]*?\);'))
+          if ($calls.Count -eq 0) {
+            Write-Diagnostic "Skipped: generated RegisterPlugins has no plugin registration calls."
+            exit 0
+          }
+          $registrationCalls = @($calls | ForEach-Object { $_.Value.Trim() })
+          Write-Diagnostic ("Registration functions: " + (($calls | ForEach-Object { $_.Groups["name"].Value }) -join ", "))
+          Copy-Item -LiteralPath $registrant -Destination (Join-Path $diagnostics "generated_plugin_registrant.original.cc") -Force
+          $encoding = [System.Text.UTF8Encoding]::new($false)
+          function Write-RegistrationVariant([string[]] $selectedCalls) {
+            $callText = ($selectedCalls | ForEach-Object { "  $($_)" }) -join "`n"
+            $replacement = $functionMatch.Groups["prefix"].Value + "`n" + $callText + "`n" + $functionMatch.Groups["suffix"].Value
+            $variant = $original.Substring(0, $functionMatch.Index) + $replacement + $original.Substring($functionMatch.Index + $functionMatch.Length)
+            [System.IO.File]::WriteAllText($registrant, $variant, $encoding)
+          }
+          function Test-RegistrationVariant([string] $name, [string[]] $selectedCalls) {
+            Write-RegistrationVariant $selectedCalls
+            $buildOutput = Join-Path $diagnostics "$name-build.log"
+            & cmake --build $cmakeBuild --config Release --target televault --parallel 2 *> $buildOutput
+            if ($LASTEXITCODE -ne 0) {
+              Write-Diagnostic "$name : BUILD_FAILED (exit $LASTEXITCODE); see $buildOutput"
+              return
+            }
+            Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
+            $process = Start-Process -FilePath (Join-Path $release "televault.exe") -WorkingDirectory $release -PassThru
+            $stayedAlive = -not $process.WaitForExit(5000)
+            $process.Refresh()
+            $exitCode = if ($process.HasExited) { $process.ExitCode } else { $null }
+            if (-not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+              $process.WaitForExit(5000) | Out-Null
+            }
+            if (Test-Path $startupLog) {
+              Copy-Item -LiteralPath $startupLog -Destination (Join-Path $diagnostics "$name-startup.log") -Force
+              $text = Get-Content -LiteralPath $startupLog -Raw
+            } else {
+              $text = ""
+            }
+            $registered = $text.Contains("after_plugin_registration") -and $text.Contains("window_created")
+            $result = if ($stayedAlive -and $registered) { "STARTUP_OK" } else { "STARTUP_FAILED" }
+            Write-Diagnostic "$name : $result; exitCode=$exitCode; reachedRegistrationAndWindow=$registered"
+          }
+          try {
+            Test-RegistrationVariant "no-plugins" @()
+            for ($i = 0; $i -lt $registrationCalls.Count; $i++) {
+              $name = $calls[$i].Groups["name"].Value
+              Test-RegistrationVariant "only-$name" @($registrationCalls[$i])
+            }
+            if ($registrationCalls.Count -gt 1) {
+              for ($i = 0; $i -lt $registrationCalls.Count; $i++) {
+                $name = $calls[$i].Groups["name"].Value
+                $remaining = @()
+                for ($j = 0; $j -lt $registrationCalls.Count; $j++) {
+                  if ($j -ne $i) { $remaining += $registrationCalls[$j] }
+                }
+                Test-RegistrationVariant "without-$name" $remaining
+              }
+            }
+          } finally {
+            [System.IO.File]::WriteAllText($registrant, $original, $encoding)
+            & cmake --build $cmakeBuild --config Release --target televault --parallel 2 *> (Join-Path $diagnostics "restore-original-build.log")
+            if ($LASTEXITCODE -ne 0) {
+              Write-Diagnostic "WARNING: failed to restore the original Windows executable (exit $LASTEXITCODE)."
+            } else {
+              Write-Diagnostic "Restored original generated registrant and Windows executable."
+            }
           }
 
       - name: Show Windows startup log on failure
@@ -245,6 +361,8 @@ jobs:
             flutter/build/windows/**/*.pdb
             flutter/build/windows/televault-startup.log
             flutter/build/windows/crash-dumps/*.dmp
+            flutter/build/windows/plugin-isolation/**
+            flutter/build/windows/plugin-isolation.log
           if-no-files-found: warn
 
       - name: Upload Windows release
