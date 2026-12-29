@@ -13,9 +13,11 @@ import 'phase4_page.dart';
 import 'compression.dart';
 
 void main() {
+  debugPrint('TeleVault: Dart main started');
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
   };
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const TeleVaultApp());
 }
 
