@@ -110,6 +110,23 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release
 
+      - name: Verify Windows ABI settings
+        run: |
+          $project = Join-Path $PWD "build\windows\x64\runner\televault.vcxproj"
+          if (-not (Test-Path $project)) {
+            throw "Generated runner project not found: $project"
+          }
+          [xml]$vcxproj = Get-Content -LiteralPath $project -Raw
+          $runtimeLibraries = @($vcxproj.SelectNodes("//*[local-name()='RuntimeLibrary']") | ForEach-Object { $_.InnerText } | Sort-Object -Unique)
+          $languageStandards = @($vcxproj.SelectNodes("//*[local-name()='LanguageStandard']") | ForEach-Object { $_.InnerText } | Sort-Object -Unique)
+          Write-Host "Flutter SDK:"
+          flutter --version
+          Write-Host "MSVC RuntimeLibrary: $($runtimeLibraries -join ', ')"
+          Write-Host "C++ LanguageStandard: $($languageStandards -join ', ')"
+          if ($runtimeLibraries | Where-Object { $_ -match '^MultiThreaded(Debug)?$' }) {
+            throw "Runner uses the static /MT runtime; Flutter Windows targets require the shared runtime."
+          }
+
       - name: Show Windows install manifest on failure
         if: failure()
         shell: pwsh
@@ -195,7 +212,7 @@ jobs:
             }
             $log = Get-Content $startupLog -Raw
             foreach ($marker in @("after_plugin_registration", "window_created")) {
-              if ($log -notmatch [regex]::Escape($marker)) {
+              if ($log -notmatch ('(?m)^{0}$' -f [regex]::Escape($marker))) {
                 throw "Windows startup did not reach '$marker'"
               }
             }
@@ -311,7 +328,8 @@ jobs:
             } else {
               $text = ""
             }
-            $registered = $text.Contains("after_plugin_registration") -and $text.Contains("window_created")
+            $registered = [regex]::IsMatch($text, '(?m)^after_plugin_registration$') -and
+              [regex]::IsMatch($text, '(?m)^window_created$')
             $result = if ($stayedAlive -and $registered) { "STARTUP_OK" } else { "STARTUP_FAILED" }
             Write-Diagnostic "$name : $result; exitCode=$exitCode; reachedRegistrationAndWindow=$registered"
           }

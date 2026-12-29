@@ -34,17 +34,19 @@ bool FlutterWindow::OnCreate() {
     }
     auto* engine = flutter_controller_->engine();
     if (!engine) {
+      LogFlutterWindow("flutter_engine_unavailable");
       OutputDebugStringA("TeleVault: Flutter engine unavailable");
+      return false;
+    }
+    auto* native_view = flutter_controller_->view();
+    if (!native_view) {
+      LogFlutterWindow("flutter_native_view_unavailable");
+      OutputDebugStringA("TeleVault: Flutter native view unavailable");
       return false;
     }
     LogFlutterWindow("before_plugin_registration");
     RegisterPlugins(engine);
     LogFlutterWindow("after_plugin_registration");
-    auto* native_view = flutter_controller_->view();
-    if (!native_view) {
-      OutputDebugStringA("TeleVault: Flutter native view unavailable");
-      return false;
-    }
     LogFlutterWindow("before_native_view_attach");
     SetChildContent(native_view->GetNativeWindow());
   } catch (const std::exception& error) {
