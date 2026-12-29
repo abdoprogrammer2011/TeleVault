@@ -115,6 +115,11 @@ Artifacts:
 - `televault-windows-release`
   - `televault-windows-release.zip`
 
+The Windows ZIP contains the complete Flutter Release folder, including
+`televault.exe`, `flutter_windows.dll`, `data/`, and plugin DLLs such as
+`flutter_secure_storage_windows_plugin.dll`. Unzip the archive into one
+directory and run `televault.exe`; do not extract only `televault.exe`.
+
 Download artifacts from Actions → workflow run → Artifacts.
 
 APK/AAB and Windows installers/signing remain platform-release processes and must be validated on real devices/toolchains.
