@@ -171,7 +171,7 @@ jobs:
           $startupLog = Join-Path ([System.IO.Path]::GetTempPath()) "televault-startup.log"
           $copiedLog = Join-Path $PWD "build\windows\televault-startup.log"
           $dumpFolder = Join-Path $PWD "build\windows\crash-dumps"
-          $dumpRoot = "HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps"
+          $dumpRoot = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
           $dumpKey = Join-Path $dumpRoot "televault.exe"
           if (Test-Path $dumpKey) {
             throw "Unexpected pre-existing per-app crash dump configuration: $dumpKey"
