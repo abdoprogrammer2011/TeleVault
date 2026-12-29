@@ -151,6 +151,19 @@ jobs:
             throw "Flutter assets directory missing from Windows release"
           }
 
+      - name: Package Windows release
+        run: |
+          $release = Join-Path $PWD "build\windows\x64\runner\Release"
+          $zip = Join-Path $PWD "televault-windows-release.zip"
+          $bundle = Join-Path $PWD "build\windows\televault-windows-bundle"
+          Remove-Item $zip -Force -ErrorAction SilentlyContinue
+          Remove-Item $bundle -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $bundle | Out-Null
+          Get-ChildItem -LiteralPath $release -Force |
+            Where-Object { $_.Extension -ne ".pdb" } |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $bundle -Recurse -Force }
+          Compress-Archive -Path (Join-Path $bundle "*") -DestinationPath $zip -Force
+
       - name: Smoke test Windows startup
         run: |
           $release = Join-Path $PWD "build\windows\x64\runner\Release"
@@ -207,25 +220,13 @@ jobs:
             Write-Host "No Windows startup log was produced."
           }
 
-      - name: Package Windows release
-        run: |
-          $release = Join-Path $PWD "build\windows\x64\runner\Release"
-          $zip = Join-Path $PWD "televault-windows-release.zip"
-          $bundle = Join-Path $PWD "build\windows\televault-windows-bundle"
-          Remove-Item $zip -Force -ErrorAction SilentlyContinue
-          Remove-Item $bundle -Recurse -Force -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Path $bundle | Out-Null
-          Get-ChildItem -LiteralPath $release -Force |
-            Where-Object { $_.Extension -ne ".pdb" } |
-            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $bundle -Recurse -Force }
-          Compress-Archive -Path (Join-Path $bundle "*") -DestinationPath $zip -Force
-
       - name: Upload Windows diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: televault-windows-diagnostics
           path: |
+            flutter/televault-windows-release.zip
             flutter/build/windows/**/*.pdb
             flutter/build/windows/televault-startup.log
             flutter/build/windows/crash-dumps/*.dmp
