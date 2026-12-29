@@ -10,5 +10,6 @@ add_executable(${BINARY_NAME} WIN32
 )
 apply_standard_settings(${BINARY_NAME})
 target_compile_definitions(${BINARY_NAME} PRIVATE "_HAS_EXCEPTIONS=0")
+target_compile_definitions(${BINARY_NAME} PRIVATE UNICODE _UNICODE)
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")

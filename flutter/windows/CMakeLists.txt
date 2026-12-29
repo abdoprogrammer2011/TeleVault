@@ -5,6 +5,7 @@ set(BINARY_NAME "televault")
 
 cmake_policy(SET CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_definitions(-DUNICODE -D_UNICODE)
 
 function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_features(${TARGET} PUBLIC cxx_std_17)
@@ -19,6 +20,10 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory(runner)
 
 include(flutter/generated_plugins.cmake)
+
+foreach(PLUGIN IN LISTS FLUTTER_PLUGIN_NAMES)
+  add_compile_definitions(UNICODE _UNICODE)
+endforeach()
 
 if(PLUGIN_BUNDLED_LIBRARIES)
   set(BUILD_BUNDLE_DIR "$<TARGET_FILE_DIR:${BINARY_NAME}>")
